@@ -1,0 +1,11 @@
+/Users/brunodias77/Documents/dev/dotnet/ecommerce-dotnet/src/Domain/bin/Debug/net10.0/Domain.deps.json
+/Users/brunodias77/Documents/dev/dotnet/ecommerce-dotnet/src/Domain/bin/Debug/net10.0/Domain.dll
+/Users/brunodias77/Documents/dev/dotnet/ecommerce-dotnet/src/Domain/bin/Debug/net10.0/Domain.pdb
+/Users/brunodias77/Documents/dev/dotnet/ecommerce-dotnet/src/Domain/obj/Debug/net10.0/Domain.GeneratedMSBuildEditorConfig.editorconfig
+/Users/brunodias77/Documents/dev/dotnet/ecommerce-dotnet/src/Domain/obj/Debug/net10.0/Domain.AssemblyInfoInputs.cache
+/Users/brunodias77/Documents/dev/dotnet/ecommerce-dotnet/src/Domain/obj/Debug/net10.0/Domain.AssemblyInfo.cs
+/Users/brunodias77/Documents/dev/dotnet/ecommerce-dotnet/src/Domain/obj/Debug/net10.0/Domain.csproj.CoreCompileInputs.cache
+/Users/brunodias77/Documents/dev/dotnet/ecommerce-dotnet/src/Domain/obj/Debug/net10.0/Domain.dll
+/Users/brunodias77/Documents/dev/dotnet/ecommerce-dotnet/src/Domain/obj/Debug/net10.0/refint/Domain.dll
+/Users/brunodias77/Documents/dev/dotnet/ecommerce-dotnet/src/Domain/obj/Debug/net10.0/Domain.pdb
+/Users/brunodias77/Documents/dev/dotnet/ecommerce-dotnet/src/Domain/obj/Debug/net10.0/ref/Domain.dll

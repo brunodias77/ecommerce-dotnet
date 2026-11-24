@@ -1,0 +1,29 @@
+# Porta do ./scripts/start-api.sh. Se rodar pelo botão Run do Rider, troque para 5066.
+@Api_HostAddress = http://localhost:5247
+
+### Cadastrar
+POST {{Api_HostAddress}}/api/v1/products
+Content-Type: application/json
+
+{ "sku": "CAM-001", "name": "Camiseta Preta", "price": 79.90, "stock": 10 }
+
+### Tudo errado de uma vez (400 com os 4 erros)
+POST {{Api_HostAddress}}/api/v1/products
+Content-Type: application/json
+
+{ "sku": "", "name": "", "price": -1, "stock": -5 }
+
+### Buscar (troque pelo id que voltou no cadastro)
+GET {{Api_HostAddress}}/api/v1/products/00000000-0000-0000-0000-000000000001
+
+### Cadastrar usuário
+POST {{Api_HostAddress}}/api/v1/auth/register
+Content-Type: application/json
+
+{ "username": "maria.silva", "email": "maria@example.com", "password": "Senha123" }
+
+### Cadastro com tudo errado (400 com 3 erros)
+POST {{Api_HostAddress}}/api/v1/auth/register
+Content-Type: application/json
+
+{ "username": "a", "email": "nao-e-email", "password": "" }
