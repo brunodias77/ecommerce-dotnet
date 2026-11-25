@@ -160,47 +160,52 @@ Todo erro (mensagem + código + campo) é escrito **uma vez só**, num catálogo
 
 ---
 
-## Passo atual — Outbox: nunca mais perder um evento (TASK-001, fatia 3)
+## Passo atual — Inbox: processar cada mensagem uma vez só (TASK-001, fatia 4)
 
-**Onde vamos chegar:** o evento `UserRegisteredIntegrationEventV1` passa a ser gravado numa tabela
-(`shared.outbox_messages`) **na mesma transação** do usuário. Um *worker* em segundo plano lê essa
-tabela a cada 2 segundos e envia o que estiver pendente para o RabbitMQ. É o item **2 – Outbox** do
-mapa.
+**Onde vamos chegar:** o consumer do Cart passa a anotar numa tabela (`shared.inbox_messages`)
+cada mensagem que processa. Se a **mesma** mensagem chegar de novo, ele percebe, ignora e segue.
+É o item **3 – Inbox** do mapa, e o "consumer idempotente por `EventId`" que a TASK-001 pede.
 
-**O problema que ele resolve** (você viu no passo do RabbitMQ): o cadastro gravava em **dois
-lugares**, o Postgres e o RabbitMQ, sem uma transação que cobrisse os dois. Com o RabbitMQ fora do
-ar, a Ana era salva, recebia 500, e o aviso dela se perdia para sempre.
-
-**A ideia do Outbox:** se o problema é gravar em dois lugares, grava num só. O evento vira uma
-linha no **mesmo banco**, no **mesmo** `SaveChanges` do perfil. Ou o usuário e o evento ficam
-juntos, ou nenhum dos dois fica. Enviar para o RabbitMQ vira um trabalho separado, que pode falhar
-e tentar de novo quantas vezes precisar.
-
-É a **caixa de saída** do seu e-mail: quando você clica em "enviar" sem internet, o e-mail não
-some. Ele fica na caixa de saída, e o programa envia sozinho quando a conexão voltar.
+**O problema que ele resolve** (o primeiro "Para pensar" do Outbox): o `OutboxProcessor` envia a
+mensagem e **só depois** marca `PUBLISHED`. Se a API cair entre as duas coisas, a mensagem sai de
+novo quando ela voltar. Não é teoria: no meu teste, forcei essa situação (seção "Como testar", item
+0) e o consumer processou o **mesmo** evento duas vezes:
 
 ```
-RegisterUserUseCase ──IEventPublisher──▶ OutboxEventPublisher ──▶ shared.outbox_messages (PENDING)
-   (mesma transação do usuário)                                          │
-                                                       a cada 2 s, o OutboxProcessor lê
-                                                                          ▼
-                       consumer ◀── fila ◀── exchange ◀── RabbitMqPublisher   →  marca PUBLISHED
+[21:58:59 INF] Carrinho seria aberto para o usuário 01a21036-8387-... (evento 01a21036-845f-...)
+[21:59:01 INF] Carrinho seria aberto para o usuário 01a21036-8387-... (evento 01a21036-845f-...)
 ```
 
-**Com a Clean Architecture, o caso de uso quase não muda.** Ele continua pedindo um
-`IEventPublisher`. Só a implementação troca, na `Infrastructure`: sai o `RabbitMqPublisher`, entra
-o `OutboxEventPublisher`. A única mudança no `RegisterUserUseCase` é **quando** ele chama o
-`PublishAsync` (seção 8).
+Hoje é só uma linha a mais no log. Quando o Cart existir de verdade, seriam **dois carrinhos**
+para o mesmo usuário. E o RabbitMQ também pode entregar repetido por conta própria (por exemplo,
+se a conexão cair antes do `ack` chegar). Mensageria é sempre "pelo menos uma vez": quem recebe
+precisa saber lidar com repetidas.
+
+**A ideia do Inbox** é o espelho do Outbox: o Outbox anota o que **sai**, o Inbox anota o que
+**entra**. Antes de processar, o consumer anota o `EventId`. A chave da tabela não deixa anotar o
+mesmo `EventId` duas vezes. Então, se a anotação não entrou, a mensagem é repetida.
+
+É o porteiro de uma festa com a lista de convidados: cada convite tem um número. Na primeira vez,
+ele risca o número e deixa entrar. Se alguém aparecer de novo com o mesmo convite, o número já está
+riscado, e a pessoa não entra duas vezes.
+
+```
+fila "cart.user-registered" ──▶ UserRegisteredConsumer ──▶ HandleUserRegisteredUseCase
+                                                              │  (uma transação)
+                                                              ├─ 1. anota o EventId no Inbox
+                                                              │     já estava lá? → "repetida", não faz nada
+                                                              └─ 2. faz o efeito (abrir o carrinho)
+```
 
 **Termos novos:**
 
-- **Outbox** ("caixa de saída"): a tabela onde os eventos esperam para ser enviados.
-- **Worker**: um programa que fica rodando em segundo plano, sem esperar ninguém chamar. O nosso é
-  o `OutboxProcessor`, um `BackgroundService` (você já usou um no consumer).
-- **Polling**: perguntar de tempos em tempos "tem algo novo?". O worker pergunta ao banco a cada 2
-  segundos.
-- **Entrega "pelo menos uma vez"** (*at-least-once*): o Outbox garante que o evento **chega**, mas
-  em casos raros ele pode chegar **duas vezes** (veja "Para pensar"). Nunca "zero vezes".
+- **Idempotente**: dá o mesmo resultado não importa quantas vezes você faça. Apertar o botão do
+  elevador cinco vezes não chama cinco elevadores.
+- **Chave composta**: uma chave primária feita de **duas** colunas. Aqui, `(consumer_module,
+  message_id)`: o Cart só pode anotar uma vez cada mensagem, mas o módulo de e-mail, no futuro,
+  pode anotar a mesma mensagem para ele.
+- **`ON CONFLICT DO NOTHING`**: um recurso do Postgres para "insere, a não ser que já exista; nesse
+  caso, não faça nada (e não dê erro)".
 
 Testei todo o código abaixo numa cópia do projeto, com um banco temporário e um *virtual host*
 separado no RabbitMQ (já apagados). Compila sem avisos e os resultados são exatamente os de "Como
@@ -208,482 +213,380 @@ testar".
 
 **Arquivos deste passo:**
 
-| Arquivo | O que é |
-|---------|---------|
-| `src/Infrastructure/Infrastructure.csproj` | ✏️ Pacote `Microsoft.Extensions.Hosting.Abstractions` |
-| `src/Infrastructure/Outbox/OutboxMessage.cs` | 🆕 Uma linha da tabela + o enum `OutboxStatus` |
-| `src/Infrastructure/Persistence/Configurations/OutboxMessageConfiguration.cs` | 🆕 Mapeamento de `shared.outbox_messages` |
-| `src/Infrastructure/Persistence/ApplicationDbContext.cs` | ✏️ `DbSet<OutboxMessage>` |
-| `src/Infrastructure/Outbox/OutboxEventPublisher.cs` | 🆕 O novo `IEventPublisher`: grava na tabela |
-| `src/Infrastructure/Messaging/RabbitMqPublisher.cs` | ✏️ Deixa de ser `IEventPublisher`: envia o JSON pronto |
-| `src/Infrastructure/Outbox/OutboxProcessor.cs` | 🆕 O worker que envia as pendentes |
-| `src/Infrastructure/InfrastructureDependencyInjection.cs` | ✏️ Troca a implementação + liga o worker |
-| `src/Application/UseCases/Users/RegisterUserUseCase.cs` | ✏️ Publica **antes** do `SaveChanges` |
-| `src/Application/Services/IEventPublisher.cs` | ✏️ Só o comentário |
-| `src/Infrastructure/Migrations/..._AddOutbox.cs` | 🆕 Gerada pelo `dotnet ef` |
-
-O consumer (`UserRegisteredConsumer`) **não muda**: a mensagem que chega na fila é a mesma de antes.
+| Arquivo | Camada | O que é |
+|---------|--------|---------|
+| `src/Application/Services/IInboxService.cs` | Application | 🆕 "Já processei esta mensagem?" |
+| `src/Application/UseCases/Cart/HandleUserRegisteredUseCase.cs` | Application | 🆕 O que o Cart faz quando alguém se cadastra |
+| `src/Application/ApplicationDependencyInjection.cs` | Application | ✏️ Registra o caso de uso novo |
+| `src/Infrastructure/Inbox/InboxMessage.cs` | Infrastructure | 🆕 Uma linha da tabela + o enum `InboxStatus` |
+| `src/Infrastructure/Persistence/Configurations/InboxMessageConfiguration.cs` | Infrastructure | 🆕 Mapeamento de `shared.inbox_messages` |
+| `src/Infrastructure/Persistence/ApplicationDbContext.cs` | Infrastructure | ✏️ `DbSet<InboxMessage>` |
+| `src/Infrastructure/Inbox/InboxService.cs` | Infrastructure | 🆕 O `IInboxService` com `ON CONFLICT` |
+| `src/Infrastructure/InfrastructureDependencyInjection.cs` | Infrastructure | ✏️ "IInboxService → InboxService" |
+| `src/Api/Consumers/UserRegisteredConsumer.cs` | Api | ✏️ Chama o caso de uso em vez de só logar |
+| `src/Infrastructure/Migrations/..._AddInbox.cs` | Infrastructure | 🆕 Gerada pelo `new-migration.sh` |
 
 ---
 
-### 1. O pacote
+### 1. A pergunta "já processei?" (Application)
 
-O worker é um `BackgroundService`, que mora no pacote de *hosting* do .NET. A `Api` já tem (é um
-projeto web), mas a `Infrastructure` não:
-
-```bash
-dotnet add src/Infrastructure/Infrastructure.csproj package Microsoft.Extensions.Hosting.Abstractions --version 10.0.15
-```
-
-**Por que o worker fica na `Infrastructure`, e não na `Api` como o consumer?** O consumer é uma
-porta de **entrada** (recebe mensagens, como o Controller recebe HTTP). O worker é um detalhe de
-**saída**: ler uma tabela do Postgres e mandar para o RabbitMQ. Os dois são assuntos da
-`Infrastructure`, e o `Application` nem sabe que ele existe.
-
----
-
-### 2. Uma linha da caixa de saída
-
-**Onde:** `src/Infrastructure/Outbox/OutboxMessage.cs` (pasta nova `Outbox`).
+**Onde:** `src/Application/Services/IInboxService.cs`.
 
 ```csharp
-namespace Infrastructure.Outbox;
+namespace Application.Services;
 
-// Uma linha da tabela shared.outbox_messages: um evento esperando para ser enviado ao RabbitMQ.
-// Não é do Domain: é um detalhe de como a gente entrega mensagens, por isso mora na Infrastructure.
-public sealed class OutboxMessage
+// A "lista de convidados" de quem consome mensagens: anota quais mensagens cada módulo já processou.
+// Quem implementa é a Infrastructure (InboxService), com uma tabela no Postgres.
+public interface IInboxService
 {
-    public Guid Id { get; private set; }                     // o mesmo EventId do evento
-    public string EventType { get; private set; } = null!;   // a routing key, ex.: "users.user-registered"
-    public string Payload { get; private set; } = null!;     // o evento em JSON, pronto para enviar
-    public DateTimeOffset OccurredOn { get; private set; }
-    public OutboxStatus Status { get; private set; }
-    public int AttemptCount { get; private set; }            // quantas vezes tentamos enviar
-    public string? LastError { get; private set; }           // o erro da última tentativa que falhou
-    public DateTimeOffset? ProcessedOn { get; private set; } // quando foi enviado com sucesso
+    // Anota que o módulo (ex.: "cart") recebeu a mensagem. Devolve true na PRIMEIRA vez e false se a
+    // mensagem já estava anotada (é repetida). Roda dentro da transação do IUnitOfWork: se a transação
+    // for desfeita, a anotação também é.
+    Task<bool> TryRegisterAsync(string consumer, Guid messageId, string eventType, CancellationToken cancellationToken = default);
+}
+```
 
-    private OutboxMessage() { } // usado só pelo EF Core
+O Application só sabe que existe uma "lista de mensagens já processadas". Que é uma tabela do
+Postgres, ele não sabe. Mesma ideia do `IEventPublisher`.
 
-    public OutboxMessage(Guid id, string eventType, string payload, DateTimeOffset occurredOn)
+---
+
+### 2. O caso de uso do Cart (Application)
+
+**Onde:** `src/Application/UseCases/Cart/HandleUserRegisteredUseCase.cs` (pasta nova `Cart`).
+
+```csharp
+using Application.Common;
+using Application.Events;
+using Application.Services;
+using Domain.Common;
+
+namespace Application.UseCases.Cart;
+
+public sealed record HandleUserRegisteredInput(Guid EventId, Guid UserId);
+
+// AlreadyProcessed = true quando a mensagem é repetida e foi ignorada.
+public sealed record HandleUserRegisteredOutput(bool AlreadyProcessed);
+
+// O que o módulo Cart faz quando um usuário se cadastra. Hoje só anota no Inbox; quando o Cart
+// existir, é aqui que o carrinho vai ser aberto, na mesma transação da anotação.
+public sealed class HandleUserRegisteredUseCase(IInboxService inbox, IUnitOfWork unitOfWork)
+    : IUseCase<HandleUserRegisteredInput, Result<HandleUserRegisteredOutput>>
+{
+    private const string Consumer = "cart"; // o nome do módulo que está consumindo
+
+    public async Task<Result<HandleUserRegisteredOutput>> ExecuteAsync(HandleUserRegisteredInput request, CancellationToken cancellationToken = default)
     {
-        Id = id;
-        EventType = eventType;
-        Payload = payload;
-        OccurredOn = occurredOn;
-        Status = OutboxStatus.Pending; // nasce esperando o OutboxProcessor
-    }
+        // 1. Uma transação só: a anotação no Inbox e o efeito (abrir o carrinho) entram juntos, ou nada entra.
+        await using var transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
 
-    public void MarkPublished(DateTimeOffset now)
-    {
-        Status = OutboxStatus.Published;
-        ProcessedOn = now;
-        AttemptCount++;
-        LastError = null;
-    }
+        // 2. "Já vi esta mensagem?" Se sim, é repetida: não faz nada (e quem chamou dá o ack mesmo assim).
+        var firstTime = await inbox.TryRegisterAsync(Consumer, request.EventId, UserRegisteredIntegrationEventV1.RoutingKey, cancellationToken);
+        if (!firstTime)
+            return Result.Success(new HandleUserRegisteredOutput(AlreadyProcessed: true));
 
-    public void MarkAttemptFailed(string error)
-    {
-        // Continua PENDING: o OutboxProcessor tenta de novo na próxima rodada.
-        AttemptCount++;
-        LastError = error.Length > 2000 ? error[..2000] : error; // a coluna aceita até 2000
+        // 3. O efeito de verdade entra aqui. Quando o módulo Cart existir:
+        //    carts.Add(Cart.Open(request.UserId, now));
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken); // anotação + efeito confirmados juntos
+
+        return Result.Success(new HandleUserRegisteredOutput(AlreadyProcessed: false));
     }
 }
+```
 
-// Os mesmos valores do DOMAIN shared.outbox_status do schema.sql.
-// Processing e Failed ainda não são usados: chegam quando tivermos vários workers e mensagens com defeito.
-public enum OutboxStatus
+- **Por que um caso de uso, se hoje ele quase não faz nada?** Porque o consumer é uma porta de
+  entrada, como um Controller: ele recebe a mensagem e chama o `Application`. A regra de negócio
+  ("cada cadastro abre um carrinho, uma vez só") fica no caso de uso. Quando o Cart existir, você
+  mexe só aqui.
+- **A transação é o ponto principal do Inbox.** A anotação e o efeito precisam entrar **juntos**:
+  - se a anotação entrasse e o efeito falhasse, a mensagem ficaria marcada como processada sem ter
+    sido. Ela nunca seria tentada de novo: o carrinho **nunca** abriria;
+  - se o efeito entrasse e a anotação não, a próxima entrega repetida faria o efeito **de novo**.
+  Com os dois na mesma transação, ou os dois ficam, ou nenhum fica.
+- **Repetida devolve `Success`**, não erro. Para o Cart, receber de novo uma mensagem já processada
+  é normal: o trabalho já foi feito.
+
+**Onde:** `src/Application/ApplicationDependencyInjection.cs`. O `using` no topo e a linha junto
+das outras:
+
+```csharp
+using Application.UseCases.Cart;
+```
+
+```csharp
+        services.AddScoped<IUseCase<HandleUserRegisteredInput, Result<HandleUserRegisteredOutput>>, HandleUserRegisteredUseCase>();
+```
+
+---
+
+### 3. A tabela (Infrastructure)
+
+**Onde:** `src/Infrastructure/Inbox/InboxMessage.cs` (pasta nova `Inbox`).
+
+```csharp
+namespace Infrastructure.Inbox;
+
+// Uma linha da tabela shared.inbox_messages: "o módulo X já processou a mensagem Y".
+// Como o OutboxMessage, é um detalhe de entrega de mensagens, então mora na Infrastructure.
+public sealed class InboxMessage
 {
-    Pending,
+    public string ConsumerModule { get; private set; } = null!; // quem consumiu, ex.: "cart"
+    public string MessageId { get; private set; } = null!;      // o EventId da mensagem
+    public string EventType { get; private set; } = null!;      // ex.: "users.user-registered"
+    public DateTimeOffset ReceivedOn { get; private set; }
+    public DateTimeOffset? ProcessedOn { get; private set; }
+    public InboxStatus Status { get; private set; }
+
+    private InboxMessage() { } // usado só pelo EF Core (as linhas são inseridas pelo InboxService, em SQL)
+}
+
+// Os mesmos valores do DOMAIN shared.inbox_status do schema.sql.
+// Neste passo só usamos Processed: a anotação e o efeito são gravados juntos, na mesma transação.
+public enum InboxStatus
+{
     Processing,
-    Published,
+    Processed,
     Failed
 }
 ```
 
-- **Não é uma entidade do `Domain`.** Ninguém no negócio fala de "mensagem de outbox": é o jeito
-  que a gente encontrou para entregar eventos. Por isso não herda de `Entity` e mora na
-  `Infrastructure`.
-- **`Id` é o próprio `EventId`.** Assim, a mesma identidade acompanha o evento do começo ao fim: na
-  tabela, no `MessageId` do RabbitMQ e, no próximo passo, no Inbox.
-- **`EventType` guarda a routing key** (`users.user-registered`). É tudo o que o worker precisa
-  saber para entregar no lugar certo.
-- **O `Payload` já é o JSON pronto.** O worker não precisa saber que tipo de evento é: ele só lê o
-  texto e manda.
-- **`MarkAttemptFailed` não muda o status.** A mensagem continua `PENDING` e é tentada de novo.
-
----
-
-### 3. O mapeamento
-
-**Onde:** `src/Infrastructure/Persistence/Configurations/OutboxMessageConfiguration.cs`.
+**Onde:** `src/Infrastructure/Persistence/Configurations/InboxMessageConfiguration.cs`.
 
 ```csharp
 using System.Text.Json;
-using Infrastructure.Outbox;
+using Infrastructure.Inbox;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Infrastructure.Persistence.Configurations;
 
-// Tabela shared.outbox_messages (igual ao db/schema.sql, só com as colunas que este passo usa).
-public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<OutboxMessage>
+// Tabela shared.inbox_messages (igual ao db/schema.sql, só com as colunas que este passo usa).
+public sealed class InboxMessageConfiguration : IEntityTypeConfiguration<InboxMessage>
 {
-    public void Configure(EntityTypeBuilder<OutboxMessage> builder)
+    public void Configure(EntityTypeBuilder<InboxMessage> builder)
     {
-        builder.ToTable("outbox_messages", "shared", t =>
-        {
-            t.HasCheckConstraint("ck_outbox_messages_status", "status IN ('PENDING', 'PROCESSING', 'PUBLISHED', 'FAILED')");
-            t.HasCheckConstraint("ck_outbox_messages_attempt_count", "attempt_count >= 0");
-            // Publicada sem data de envio não faz sentido: o banco recusa.
-            t.HasCheckConstraint("ck_outbox_messages_published_processed_on", "status <> 'PUBLISHED' OR processed_on IS NOT NULL");
-        });
+        builder.ToTable("inbox_messages", "shared", t =>
+            t.HasCheckConstraint("ck_inbox_messages_status", "status IN ('PROCESSING', 'PROCESSED', 'FAILED')"));
 
-        builder.HasKey(m => m.Id);
-        builder.Property(m => m.Id).ValueGeneratedNever(); // o id é o EventId, gerado no C# (D2)
+        // A chave é o PAR (módulo, mensagem): o banco nunca deixa o mesmo módulo anotar a mesma
+        // mensagem duas vezes. Outro módulo (ex.: "email") pode anotar a mesma mensagem, para ele.
+        builder.HasKey(m => new { m.ConsumerModule, m.MessageId }).HasName("pk_inbox_messages");
 
+        builder.Property(m => m.ConsumerModule).HasMaxLength(50);
+        builder.Property(m => m.MessageId).HasMaxLength(128);
         builder.Property(m => m.EventType).HasMaxLength(256);
-        builder.Property(m => m.LastError).HasMaxLength(2000);
 
-        // Enum salvo como texto em UPPER_SNAKE (decisão D3): Pending -> "PENDING".
+        // Enum salvo como texto em UPPER_SNAKE (decisão D3): Processed -> "PROCESSED".
         builder.Property(m => m.Status)
             .HasConversion(
                 status => JsonNamingPolicy.SnakeCaseUpper.ConvertName(status.ToString()),
-                text => Enum.Parse<OutboxStatus>(text.Replace("_", ""), true))
+                text => Enum.Parse<InboxStatus>(text.Replace("_", ""), true))
             .HasMaxLength(20);
-
-        // O OutboxProcessor pergunta "quais estão pendentes, das mais antigas para as mais novas?"
-        // a cada 2 segundos. Este índice só guarda as pendentes, então fica pequeno e rápido.
-        builder.HasIndex(m => m.OccurredOn)
-            .HasDatabaseName("ix_outbox_messages_pending")
-            .HasFilter("status = 'PENDING'");
     }
 }
 ```
 
-- **Só as colunas que este passo usa.** O `schema.sql` também tem `producer_module`,
-  `correlation_id`, `claim_id`, `next_attempt_on`... Elas chegam quando forem precisas (várias
-  instâncias do worker, espera entre tentativas, rastreio).
-- **O status segue a decisão D3:** enum no C#, texto `PENDING` no banco, com um `CHECK` que só
-  aceita os 4 valores do `DOMAIN shared.outbox_status`.
-- **Índice parcial (`HasFilter`):** só as linhas `PENDING` entram no índice. Depois de enviadas,
-  elas saem dele. Com milhões de mensagens já enviadas, a pergunta "quais estão pendentes?"
-  continua rápida.
+- **A chave composta é quem faz o trabalho.** É ela que garante, no banco, que o mesmo módulo nunca
+  anota a mesma mensagem duas vezes, mesmo com duas entregas no mesmo milissegundo.
+- **`message_id` é texto (`VARCHAR(128)`)**, como no `schema.sql`. Hoje guardamos um `Guid`, mas
+  assim a tabela aceita o id de qualquer sistema que um dia mandar mensagens para nós.
+- **Só as colunas que este passo usa.** O `schema.sql` também tem `lease_expires_on` (para
+  processamentos longos) e um índice para limpar linhas antigas. Chegam quando forem precisos.
 
 **Onde:** `src/Infrastructure/Persistence/ApplicationDbContext.cs`. O `using` no topo e o `DbSet`
 junto dos outros:
 
 ```csharp
-using Infrastructure.Outbox;
+using Infrastructure.Inbox;
 ```
 
 ```csharp
-    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+    public DbSet<InboxMessage> InboxMessages => Set<InboxMessage>();
 ```
 
 ---
 
-### 4. O novo `IEventPublisher`: grava na tabela
+### 4. A anotação, com `ON CONFLICT` (Infrastructure)
 
-**Onde:** `src/Infrastructure/Outbox/OutboxEventPublisher.cs`.
+**Onde:** `src/Infrastructure/Inbox/InboxService.cs`.
+
+```csharp
+using Application.Services;
+using Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace Infrastructure.Inbox;
+
+// A implementação do IInboxService com Postgres.
+public sealed class InboxService(ApplicationDbContext db, TimeProvider clock) : IInboxService
+{
+    public async Task<bool> TryRegisterAsync(string consumer, Guid messageId, string eventType, CancellationToken cancellationToken = default)
+    {
+        var now = clock.GetUtcNow();
+
+        // "Anota, a não ser que já esteja anotada": o ON CONFLICT DO NOTHING faz o Postgres ignorar a
+        // linha repetida em vez de dar erro. O banco devolve quantas linhas inseriu: 1 = primeira vez,
+        // 0 = já existia. Mesmo com duas entregas ao mesmo tempo, só uma consegue inserir.
+        // Os {valores} viram parâmetros do SQL (nada de texto colado), então não há risco de SQL injection.
+        var inserted = await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO shared.inbox_messages (consumer_module, message_id, event_type, received_on, processed_on, status)
+            VALUES ({consumer}, {messageId.ToString()}, {eventType}, {now}, {now}, 'PROCESSED')
+            ON CONFLICT (consumer_module, message_id) DO NOTHING
+            """, cancellationToken);
+
+        return inserted == 1;
+    }
+}
+```
+
+- **Por que SQL, e não `db.InboxMessages.Add(...)`?** Com o `Add`, a linha só iria para o banco no
+  `SaveChanges`, lá no fim, **depois** do efeito. E a repetida viraria uma exceção de chave
+  duplicada, que ainda estragaria a transação. Com o `ON CONFLICT DO NOTHING`, a pergunta e a
+  anotação acontecem numa coisa só, logo no começo, e o banco responde com um número: 1 (anotou) ou
+  0 (já existia). Sem exceção.
+- **"Perguntar antes e anotar depois" não serviria.** Um `if (já existe?) ... else anota` deixa uma
+  janela entre a pergunta e a anotação: duas entregas ao mesmo tempo ouviriam "não existe" e as
+  duas processariam. É o mesmo problema do SKU repetido. Aqui o próprio banco decide quem chegou
+  primeiro.
+- **`ExecuteSqlAsync($"...")`** parece texto colado, mas não é: o EF transforma cada `{valor}` num
+  parâmetro do SQL. Por isso não há risco de *SQL injection* (alguém mandar um texto que vira
+  comando no banco). Nunca monte SQL com `+` ou com `string.Format`.
+- **Roda dentro da transação do caso de uso**, porque usa o mesmo `ApplicationDbContext`. Se a
+  transação for desfeita, a anotação também é.
+
+---
+
+### 5. Ligar a implementação (Infrastructure)
+
+**Onde:** `src/Infrastructure/InfrastructureDependencyInjection.cs`. O `using` no topo e o bloco
+logo depois do bloco do Outbox:
+
+```csharp
+using Infrastructure.Inbox;
+```
+
+```csharp
+        // --- Inbox ---------------------------------------------------------------
+        // Scoped porque usa o ApplicationDbContext: precisa ser o mesmo do caso de uso, para a
+        // anotação entrar na mesma transação.
+        services.AddScoped<IInboxService, InboxService>();
+```
+
+---
+
+### 6. O consumer chama o caso de uso (Api)
+
+**Onde:** `src/Api/Consumers/UserRegisteredConsumer.cs` (substitui tudo).
 
 ```csharp
 using System.Text.Json;
 using Application.Events;
-using Application.Services;
-using Infrastructure.Persistence;
-
-namespace Infrastructure.Outbox;
-
-// A nova implementação do IEventPublisher. Ela NÃO fala com o RabbitMQ: só anota o evento na
-// tabela shared.outbox_messages. Como usa o mesmo ApplicationDbContext do caso de uso, a linha é
-// gravada no MESMO SaveChanges (e na mesma transação) do usuário. Ou os dois ficam, ou nenhum.
-public sealed class OutboxEventPublisher(ApplicationDbContext db) : IEventPublisher
-{
-    public Task PublishAsync<TEvent>(string routingKey, TEvent integrationEvent) where TEvent : IIntegrationEvent
-    {
-        var payload = JsonSerializer.Serialize(integrationEvent, JsonSerializerOptions.Web); // JSON em camelCase
-
-        db.OutboxMessages.Add(new OutboxMessage(integrationEvent.EventId, routingKey, payload, integrationEvent.OccurredOn));
-
-        return Task.CompletedTask; // nada vai para o banco aqui: quem grava é o IUnitOfWork.SaveChangesAsync
-    }
-}
-```
-
-Repare que ele **não grava nada**: só faz um `Add`, igual aos repositórios. Quem grava é o
-`IUnitOfWork.SaveChangesAsync`, no caso de uso. É isso que coloca o evento na mesma transação do
-perfil e das preferências.
-
----
-
-### 5. Quem envia ao RabbitMQ
-
-**Onde:** `src/Infrastructure/Messaging/RabbitMqPublisher.cs` (substitui tudo).
-
-```csharp
-using System.Text;
-using RabbitMQ.Client;
-
-namespace Infrastructure.Messaging;
-
-// Envia para o RabbitMQ uma mensagem que já está pronta (em JSON). Quem chama é o OutboxProcessor.
-// Quem publica não sabe quem vai ler: só entrega na "agência" (exchange) com um endereço (routing key).
-public sealed class RabbitMqPublisher(IConnection connection)
-{
-    // A exchange de todos os eventos do sistema. "topic" = entrega pela routing key (ex.: "users.user-registered").
-    public const string EventsExchange = "ecommerce.events";
-
-    public async Task PublishAsync(string routingKey, Guid messageId, string payload, CancellationToken cancellationToken)
-    {
-        // Um canal por publicação: simples e seguro (um canal não deve ser usado por duas threads ao mesmo tempo).
-        // Publisher confirms ligado: o BasicPublishAsync só termina quando o RabbitMQ confirma que recebeu.
-        await using var channel = await connection.CreateChannelAsync(
-            new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true),
-            cancellationToken);
-
-        // Declarar é idempotente: cria se não existir, não faz nada se já existir igual.
-        // durable = a exchange sobrevive a um restart do RabbitMQ.
-        await channel.ExchangeDeclareAsync(EventsExchange, ExchangeType.Topic, durable: true, cancellationToken: cancellationToken);
-
-        var properties = new BasicProperties
-        {
-            ContentType = "application/json",
-            MessageId = messageId.ToString(), // o EventId: o Inbox vai usar para não processar duas vezes
-            Persistent = true // a mensagem é gravada em disco: sobrevive a um restart do RabbitMQ
-        };
-
-        await channel.BasicPublishAsync(EventsExchange, routingKey, mandatory: false, basicProperties: properties,
-            body: Encoding.UTF8.GetBytes(payload), cancellationToken: cancellationToken);
-    }
-}
-```
-
-O que mudou em relação ao passo do RabbitMQ:
-
-- **Não implementa mais o `IEventPublisher`.** Agora quem implementa é o `OutboxEventPublisher`.
-  O `RabbitMqPublisher` virou uma ferramenta interna da `Infrastructure`, usada só pelo worker.
-- **Recebe o JSON pronto** (`payload`) e o `messageId`, em vez do objeto do evento. O JSON foi
-  montado lá no `OutboxEventPublisher` e guardado na tabela.
-- **Recebe um `CancellationToken`**, para o worker poder parar no meio quando a API desliga.
-
----
-
-### 6. O worker
-
-**Onde:** `src/Infrastructure/Outbox/OutboxProcessor.cs`.
-
-```csharp
+using Application.UseCases;
+using Application.UseCases.Cart;
+using Domain.Common;
 using Infrastructure.Messaging;
-using Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
+using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
 
-namespace Infrastructure.Outbox;
+namespace Api.Consumers;
 
-// O "carteiro" do Outbox: a cada 2 segundos, pega as mensagens pendentes e envia para o RabbitMQ.
-// Se o RabbitMQ estiver fora do ar, a mensagem continua PENDING e é tentada de novo na próxima rodada.
-public sealed class OutboxProcessor(
+// Faz o papel do módulo Cart: escuta "usuário cadastrado" e chama o caso de uso do Cart.
+// BackgroundService = uma tarefa que roda em segundo plano enquanto a API estiver de pé.
+public sealed class UserRegisteredConsumer(
+    IConnection connection,
     IServiceScopeFactory scopeFactory,
-    RabbitMqPublisher publisher,
-    TimeProvider clock,
-    ILogger<OutboxProcessor> logger) : BackgroundService
+    ILogger<UserRegisteredConsumer> logger) : BackgroundService
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(2);
-    private const int BatchSize = 20; // no máximo 20 mensagens por rodada
+    // A "caixa postal" do Cart. Cada módulo interessado no evento tem a sua fila.
+    private const string QueueName = "cart.user-registered";
+
+    private IChannel? _channel;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // PeriodicTimer = um despertador que toca a cada 2 segundos, até a API desligar.
-        using var timer = new PeriodicTimer(Interval);
-        try
-        {
-            while (await timer.WaitForNextTickAsync(stoppingToken))
-            {
-                try
-                {
-                    await PublishPendingAsync(stoppingToken);
-                }
-                catch (Exception exception) when (exception is not OperationCanceledException)
-                {
-                    // Erro inesperado (ex.: o banco caiu). Registra e tenta de novo na próxima rodada,
-                    // em vez de derrubar o processador para sempre.
-                    logger.LogError(exception, "Falha na rodada do Outbox");
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // A API está desligando: sair do loop é o esperado.
-        }
-    }
+        var channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
+        _channel = channel;
 
-    private async Task PublishPendingAsync(CancellationToken cancellationToken)
-    {
-        // O BackgroundService vive a aplicação inteira, mas o ApplicationDbContext é "um por requisição"
-        // (Scoped). Por isso criamos um escopo novo a cada rodada, como se fosse uma requisição.
-        using var scope = scopeFactory.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        // Monta o caminho: exchange -> (binding pela routing key) -> fila. Tudo idempotente.
+        await channel.ExchangeDeclareAsync(RabbitMqPublisher.EventsExchange, ExchangeType.Topic, durable: true, cancellationToken: stoppingToken);
+        await channel.QueueDeclareAsync(QueueName, durable: true, exclusive: false, autoDelete: false, cancellationToken: stoppingToken);
+        await channel.QueueBindAsync(QueueName, RabbitMqPublisher.EventsExchange, UserRegisteredIntegrationEventV1.RoutingKey, cancellationToken: stoppingToken);
 
-        var messages = await db.OutboxMessages
-            .Where(m => m.Status == OutboxStatus.Pending)
-            .OrderBy(m => m.OccurredOn) // as mais antigas primeiro: os eventos saem na ordem em que aconteceram
-            .Take(BatchSize)
-            .ToListAsync(cancellationToken);
+        // No máximo 10 mensagens "na mão" sem confirmar. O resto espera na fila.
+        await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 10, global: false, cancellationToken: stoppingToken);
 
-        foreach (var message in messages)
+        var consumer = new AsyncEventingBasicConsumer(channel);
+        consumer.ReceivedAsync += async (_, delivery) =>
         {
             try
             {
-                await publisher.PublishAsync(message.EventType, message.Id, message.Payload, cancellationToken);
-                message.MarkPublished(clock.GetUtcNow());
-                logger.LogInformation("Outbox: evento {EventType} {EventId} enviado", message.EventType, message.Id);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                message.MarkAttemptFailed(exception.Message);
-                logger.LogWarning("Outbox: falha ao enviar {EventId} (tentativa {Attempt}): {Error}",
-                    message.Id, message.AttemptCount, exception.Message);
-                await db.SaveChangesAsync(cancellationToken);
-                break; // o RabbitMQ provavelmente está fora: nem tenta as próximas, espera a próxima rodada
-            }
+                var message = JsonSerializer.Deserialize<UserRegisteredIntegrationEventV1>(delivery.Body.Span, JsonSerializerOptions.Web)!;
 
-            // Grava logo depois de cada envio. Se a API cair entre o envio e esta linha, a mensagem
-            // continua PENDING e será enviada DE NOVO: o consumer pode receber repetida (o Inbox resolve).
-            await db.SaveChangesAsync(cancellationToken);
-        }
+                // O consumer vive a aplicação inteira, mas o caso de uso (e o DbContext dele) é "um por
+                // requisição". Cada mensagem ganha um escopo novo, como se fosse uma requisição HTTP.
+                using var scope = scopeFactory.CreateScope();
+                var handleUserRegistered = scope.ServiceProvider
+                    .GetRequiredService<IUseCase<HandleUserRegisteredInput, Result<HandleUserRegisteredOutput>>>();
+
+                var result = await handleUserRegistered.ExecuteAsync(
+                    new HandleUserRegisteredInput(message.EventId, message.UserId), stoppingToken);
+
+                if (result.Value.AlreadyProcessed)
+                    logger.LogInformation("Mensagem repetida ignorada: evento {EventId} já foi processado", message.EventId);
+                else
+                    logger.LogInformation("Carrinho seria aberto para o usuário {UserId} (evento {EventId})", message.UserId, message.EventId);
+
+                // ack = "recebi e processei, pode apagar da fila". Repetida também leva ack:
+                // ela já foi processada antes, então pode sair da fila.
+                await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false);
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Falha ao processar UserRegistered");
+                // nack sem requeue = descarta. Devolver para a fila faria uma mensagem com defeito
+                // voltar para sempre. Guardar as que falharam (dead letter) vem num passo futuro.
+                await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: false);
+            }
+        };
+
+        // autoAck: false = a mensagem só sai da fila quando a gente der o ack lá em cima.
+        await channel.BasicConsumeAsync(QueueName, autoAck: false, consumer: consumer, cancellationToken: stoppingToken);
+    }
+
+    public override void Dispose()
+    {
+        _channel?.Dispose(); // fecha o canal quando a API desliga
+        base.Dispose();
     }
 }
 ```
 
-- **`PeriodicTimer`**: um despertador do .NET que toca a cada 2 segundos. O `while` acorda, envia o
-  que estiver pendente e volta a dormir, até a API desligar.
-- **`IServiceScopeFactory`**: o worker vive enquanto a API estiver de pé (é `Singleton`), mas o
-  `ApplicationDbContext` é "um por requisição" (`Scoped`). Pedir o `DbContext` direto no construtor
-  daria erro. Então, a cada rodada, o worker abre um escopo novo, como se fosse uma requisição, e
-  pega um `DbContext` novinho.
-- **`OrderBy(m => m.OccurredOn)`**: os eventos saem na ordem em que aconteceram.
-- **O `break` na falha:** se o RabbitMQ está fora do ar, não adianta tentar as outras 19 mensagens.
-  A rodada para ali, e a próxima tenta de novo, a partir da mesma mensagem.
-- **O `SaveChangesAsync` depois de cada envio** marca a mensagem como `PUBLISHED` logo em seguida.
-  Mesmo assim, existe uma janelinha entre enviar e gravar. O que acontece se a API cair bem ali está
-  em "Para pensar".
-- **O `try/catch` de fora** impede que um erro inesperado (o Postgres caiu, por exemplo) mate o
-  worker para sempre. Ele registra o erro e tenta de novo na próxima rodada.
+O que mudou:
+
+- **Recebe o `IServiceScopeFactory`** e abre um escopo por mensagem. É o mesmo motivo do
+  `OutboxProcessor`: o consumer vive a aplicação inteira (`Singleton`), mas o caso de uso e o
+  `DbContext` dele são "um por requisição" (`Scoped`).
+- **Quem decide se é repetida é o caso de uso.** O consumer só escreve no log o que aconteceu.
+- **Repetida também leva `ack`.** Ela já foi processada antes, então pode sair da fila. Se o
+  consumer não desse o `ack`, a mensagem ficaria voltando para sempre.
 
 ---
 
-### 7. Trocar a implementação
-
-**Onde:** `src/Infrastructure/InfrastructureDependencyInjection.cs`. Acrescente o `using` no topo:
-
-```csharp
-using Infrastructure.Outbox;
-```
-
-E, no bloco do RabbitMQ, **troque** a linha:
-
-```csharp
-        services.AddSingleton<IEventPublisher, RabbitMqPublisher>();
-```
-
-por estas:
-
-```csharp
-        services.AddSingleton<RabbitMqPublisher>();
-
-        // --- Outbox --------------------------------------------------------------
-        // O caso de uso pede IEventPublisher e recebe o OutboxEventPublisher: o evento vai para a
-        // tabela, na mesma transação. Scoped porque usa o ApplicationDbContext da requisição.
-        services.AddScoped<IEventPublisher, OutboxEventPublisher>();
-        // O "carteiro": roda em segundo plano e envia as mensagens pendentes para o RabbitMQ.
-        services.AddHostedService<OutboxProcessor>();
-```
-
-É a "vaga de emprego" da Clean Architecture funcionando: o `RegisterUserUseCase` pede um
-`IEventPublisher`, e agora quem é contratado para a vaga é o `OutboxEventPublisher`. O caso de uso
-não fica sabendo da troca.
-
-**Por que `Scoped` agora, se antes era `Singleton`?** O `RabbitMqPublisher` só guardava a conexão
-(que é `Singleton`). O `OutboxEventPublisher` usa o `ApplicationDbContext`, que é `Scoped`: ele
-precisa ser o **mesmo** `DbContext` do caso de uso, senão a linha não entraria no mesmo
-`SaveChanges`.
-
----
-
-### 8. Publicar **antes** de gravar
-
-**Onde:** `src/Application/UseCases/Users/RegisterUserUseCase.cs`. Hoje o fim do método está assim:
-
-```csharp
-        // 4. Perfil e preferências: os repositórios anotam, o Unit of Work grava.
-        profileRepository.Add(Profile.Create(userId, now));
-```
-
-Troque por isto:
-
-```csharp
-        // 4. Perfil e preferências: os repositórios anotam.
-        profileRepository.Add(Profile.Create(userId, now));
-        notificationPreferencesRepository.Add(NotificationPreferences.CreateDefault(userId, now));
-
-        // 5. O aviso para o resto do sistema também só é anotado (Outbox): vira uma linha na tabela
-        //    shared.outbox_messages, gravada JUNTO com o perfil. Quem envia ao RabbitMQ é o OutboxProcessor.
-        await eventPublisher.PublishAsync(
-            UserRegisteredIntegrationEventV1.RoutingKey,
-            new UserRegisteredIntegrationEventV1(Guid.CreateVersion7(), userId, now));
-
-        // 6. Um SaveChanges só grava perfil, preferências e o evento. O Commit confirma tudo,
-        //    junto com o login que o Identity já tinha gravado.
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-```
-
-**Por que a ordem mudou:** antes, publicar era enviar ao RabbitMQ, então tinha que ser **depois**
-do Commit (para não avisar de um usuário que não foi salvo). Agora, publicar é só **anotar** no
-`DbContext`. Tem que ser **antes** do `SaveChangesAsync`, para a linha do outbox ir junto com o
-perfil e as preferências. Se o `PublishAsync` ficasse depois do Commit, a linha seria anotada e
-nunca gravada.
-
-**Onde:** `src/Application/Services/IEventPublisher.cs`. Só o comentário muda, para lembrar dessa
-regra a quem usar a interface:
-
-```csharp
-using Application.Events;
-
-namespace Application.Services;
-
-// O que o Application precisa para avisar o resto do sistema. Ele não sabe que é RabbitMQ, nem Outbox:
-// quem implementa é a Infrastructure (OutboxEventPublisher). O evento só é gravado quando o
-// IUnitOfWork.SaveChangesAsync rodar, então chame ANTES dele, dentro da transação.
-public interface IEventPublisher
-{
-    Task PublishAsync<TEvent>(string routingKey, TEvent integrationEvent) where TEvent : IIntegrationEvent;
-}
-```
-
----
-
-### 9. A migration
-
-Crie a migration com o script (ele confere o nome, compila e só cria se o modelo mudou):
+### 7. A migration
 
 ```bash
-./scripts/new-migration.sh AddOutbox
+./scripts/new-migration.sh AddInbox
 ```
 
-São dois scripts, um para cada momento: o `new-migration.sh` **cria** o arquivo da migration, e o
-`migration.sh` **aplica** no banco. Se você rodar o `migration.sh` antes de criar a migration, ele
-avisa e para.
+Confira se o `Up` tem exatamente isto:
 
-Antes de aplicar, abra o arquivo gerado e confira se o `Up` tem exatamente isto:
+- `CreateTable("inbox_messages")` no schema `shared`, com as 6 colunas.
+- `PrimaryKey("pk_inbox_messages", ...)` com **duas** colunas: `consumer_module` e `message_id`.
+- `CheckConstraint("ck_inbox_messages_status", ...)`.
 
-- `EnsureSchema("shared")`: o schema novo.
-- `CreateTable("outbox_messages")` com as 8 colunas e os 3 `CheckConstraint`.
-- `CreateIndex("ix_outbox_messages_pending")` com `filter: "status = 'PENDING'"`.
-
-Depois, aplique:
+O schema `shared` já existe (o Outbox criou), por isso não aparece `EnsureSchema`. Depois, aplique:
 
 ```bash
 ./scripts/migration.sh
@@ -693,105 +596,86 @@ Depois, aplique:
 
 ### Como testar
 
-Suba a API com `./scripts/start-api.sh`. Num segundo terminal, deixe esta consulta à mão (ela mostra
-a caixa de saída):
+Deixe à mão a consulta que mostra o Inbox:
 
 ```bash
-docker exec ecommerce-postgres psql -U postgres -d ecommerce -c "select left(id::text, 13) as id, event_type, status, attempt_count, left(last_error, 40) as last_error, processed_on from shared.outbox_messages order by occurred_on"
+docker exec ecommerce-postgres psql -U postgres -d ecommerce -c "select consumer_module, left(message_id, 13) as message_id, event_type, status, processed_on from shared.inbox_messages"
 ```
 
-**1. O caminho feliz.** Cadastre alguém e rode a consulta logo em seguida:
+**0. (Opcional, antes de digitar o passo) Ver o problema.** Com o código do Outbox, cadastre alguém
+e, uns segundos depois, simule a "janelinha" voltando a mensagem para `PENDING`:
 
 ```bash
-curl -i -X POST http://localhost:5247/api/v1/auth/register -H "Content-Type: application/json" -d '{"username":"maria.silva","email":"maria@example.com","password":"Senha123"}'
+docker exec ecommerce-postgres psql -U postgres -d ecommerce -c "update shared.outbox_messages set status = 'PENDING', processed_on = null"
 ```
 
-- Logo depois do `201`, a linha pode aparecer como `PENDING`, com `attempt_count` 0.
-- Uns 2 segundos depois, ela vira `PUBLISHED`, com `processed_on` preenchido.
-- No log da API aparecem duas linhas: a do consumer e a do worker.
+O worker envia de novo, e o log mostra **duas** linhas `Carrinho seria aberto` com o **mesmo**
+evento.
 
-```
-[19:27:28 INF] Carrinho seria aberto para o usuário 01a20a85-757b-... (evento 01a20a85-7661-...)
-[19:27:28 INF] Outbox: evento users.user-registered 01a20a85-7661-... enviado
-```
-
-**2. O teste que importa: RabbitMQ fora do ar.** É o mesmo teste do passo anterior, que perdia o
-aviso da Ana:
+**1. O caminho feliz.** Com o passo pronto, suba a API (`./scripts/start-api.sh`) e cadastre alguém
+novo pelo Postman ou pelo `curl`:
 
 ```bash
-docker stop ecommerce-rabbitmq
+curl -i -X POST http://localhost:5247/api/v1/auth/register -H "Content-Type: application/json" -d '{"username":"carla.souza","email":"carla@example.com","password":"Senha123"}'
 ```
+
+Uma linha `Carrinho seria aberto` no log, e uma linha no Inbox:
+
+```
+ consumer_module |  message_id   |      event_type       |  status
+-----------------+---------------+-----------------------+-----------
+ cart            | 01a21038-13f1 | users.user-registered | PROCESSED
+```
+
+**2. A janelinha de novo, agora com o Inbox.** Rode o mesmo `update` do item 0. O worker envia de
+novo, e desta vez o log mostra:
+
+```
+[22:01:05 INF] Outbox: evento users.user-registered 01a21038-13f1-... enviado
+[22:01:05 INF] Mensagem repetida ignorada: evento 01a21038-13f1-... já foi processado
+```
+
+O Inbox continua com **uma** linha para esse evento.
+
+**3. Mandar repetida pelo painel do RabbitMQ.** Aqui você mesmo faz o papel do RabbitMQ entregando
+repetido. Primeiro, copie o JSON de um evento:
 
 ```bash
-curl -i -X POST http://localhost:5247/api/v1/auth/register -H "Content-Type: application/json" -d '{"username":"ana.lima","email":"ana@example.com","password":"Senha123"}'
+docker exec ecommerce-postgres psql -U postgres -d ecommerce -tA -c "select payload from shared.outbox_messages limit 1"
 ```
 
-No meu teste:
+Abra http://localhost:15672 (usuário e senha `guest`), aba **Exchanges** → `ecommerce.events` →
+**Publish message**:
 
-1. A resposta foi **201**, e não mais 500. O cadastro não depende mais do RabbitMQ.
-2. A linha da Ana ficou `PENDING`, com o `attempt_count` subindo de 2 em 2 segundos e o
-   `last_error` com `Already closed...`. O log mostra um aviso por tentativa:
+- *Routing key*: `users.user-registered`
+- *Properties*: `content_type` = `application/json`
+- *Payload*: o JSON que você copiou
 
-   ```
-   [19:27:34 WRN] Outbox: falha ao enviar 01a20a85-8c09-... (tentativa 1): Already closed: ...
-   ```
+Clique em **Publish message** quantas vezes quiser. No meu teste, mandei 3 vezes: 3 linhas
+`Mensagem repetida ignorada`, nenhum carrinho a mais. Somando tudo, o mesmo evento chegou **5
+vezes**, e o carrinho foi "aberto" **uma**.
 
-3. Religue o RabbitMQ:
-
-   ```bash
-   docker start ecommerce-rabbitmq
-   ```
-
-4. Assim que ele ficou `healthy`, o worker enviou na próxima rodada. No meu teste, foi na tentativa
-   10. A linha virou `PUBLISHED` e o consumer abriu o carrinho dela:
-
-   ```
-   [19:27:52 INF] Carrinho seria aberto para o usuário 01a20a85-8bc4-... (evento 01a20a85-8c09-...)
-   ```
-
-O aviso que antes se perdia agora só **atrasa**.
-
-**3. A transação cobre o evento também (desafio).** Faça o teste da tabela renomeada, do passo do
-cadastro:
-
-```bash
-docker exec ecommerce-postgres psql -U postgres -d ecommerce -c 'alter table users.profiles rename to profiles_off'
-```
-
-```bash
-curl -i -X POST http://localhost:5247/api/v1/auth/register -H "Content-Type: application/json" -d '{"username":"teste.rollback","email":"rollback@example.com","password":"Senha123"}'
-```
-
-Volta 500, e a consulta da caixa de saída **não** ganha linha nova: o rollback desfez o usuário
-**e** o evento juntos. **Não esqueça de desfazer:**
-
-```bash
-docker exec ecommerce-postgres psql -U postgres -d ecommerce -c 'alter table users.profiles_off rename to profiles'
-```
-
-**4. Nada mais mudou.** Cadastro repetido continua `409`, e a corrida com 20 cadastros do mesmo
-e-mail continua dando 1 × 201 e 19 × 409, com **um** evento só na caixa de saída.
+**4. Nada mais mudou.** Cadastro novo continua dando `201` com uma linha de carrinho, e a corrida
+de 20 cadastros do mesmo e-mail continua 1 × 201 e 19 × 409. No fim do meu teste: 3 usuários, 3
+eventos no Outbox, 3 linhas no Inbox, 3 carrinhos no log.
 
 ---
 
-### Para pensar (vai voltar nos próximos passos)
+### Para pensar
 
-**1. A janelinha entre enviar e gravar (→ Inbox).** O worker envia a mensagem e **só depois**
-marca `PUBLISHED`. Se a API cair exatamente entre as duas coisas, a mensagem já está no RabbitMQ,
-mas continua `PENDING` no banco. Quando a API voltar, o worker envia **de novo**. O consumer recebe
-o mesmo evento duas vezes, com o mesmo `EventId`. Para o log, tudo bem. Para "abrir carrinho",
-seriam dois carrinhos. Não tem como fechar essa janela do lado de quem envia. Quem resolve é quem
-recebe, anotando os `EventId` que já processou: é o **Inbox**, o próximo passo.
+**1. Mensagem com defeito.** Se o caso de uso falhar (o banco caiu, um bug), a transação é desfeita
+(a anotação some junto) e o consumer dá `nack` sem devolver para a fila: a mensagem é descartada.
+Devolver para a fila seria seguro com o Inbox (ela não seria processada duas vezes), mas uma
+mensagem que **sempre** falha voltaria para sempre. O certo é guardá-la numa fila separada, a
+*dead letter queue*, para alguém olhar depois. Fica para um passo futuro.
 
-**2. Dois workers ao mesmo tempo (→ Concorrência).** Se a API rodar em duas máquinas, os dois
-`OutboxProcessor` leem as mesmas linhas `PENDING` e enviam tudo em dobro. É para isso que existem o
-status `PROCESSING` e as colunas `claim_id` e `claimed_on` no `schema.sql`: um worker "reserva" as
-linhas antes de enviar.
+**2. A tabela cresce para sempre.** Cada mensagem processada vira uma linha. Repetidas costumam
+chegar em minutos, não em meses, então dá para apagar as linhas antigas (por exemplo, com mais de
+30 dias). É para isso que o `schema.sql` tem o índice `ix_inbox_messages_consumer_received_on`.
 
-**3. Tentar de 2 em 2 segundos para sempre (→ Circuit Breaker).** Com o RabbitMQ fora por uma hora,
-são 1.800 tentativas e 1.800 avisos no log, todas com a mesma resposta. Faria mais sentido esperar
-cada vez mais entre as tentativas, ou parar de tentar por um tempo. É a ideia da coluna
-`next_attempt_on` e do Circuit Breaker.
+**3. Dois workers do Outbox (→ Concorrência).** O Inbox protege o consumer de mensagens repetidas,
+mas não impede que duas instâncias do `OutboxProcessor` enviem tudo em dobro. É o próximo item do
+mapa: **Concorrência**.
 
 ---
 
@@ -802,3 +686,4 @@ _(resumo de uma linha de cada passo concluído)_
 - Base do projeto: produtos (`/api/v1/products`) e cadastro de usuário (`/api/v1/auth/register`, TASK-001 fatia 1) com Identity, Problem Details (RFC 9457), Serilog no console e cadastros simultâneos respondendo 409.
 - Clean Architecture: casos de uso com `IUseCase` (Input/Output + `Result`), repositórios, `IUnitOfWork` e `IIdentityService` no `Application`; implementações na `Infrastructure`; erros nos catálogos `UserErrors` e `ProductErrors` (D7).
 - RabbitMQ (TASK-001 fatia 2): `UserRegisteredIntegrationEventV1` publicado por `IEventPublisher` → `RabbitMqPublisher`, exchange `ecommerce.events`, fila `cart.user-registered` e o `UserRegisteredConsumer`.
+- Outbox (TASK-001 fatia 3): o evento vai para `shared.outbox_messages` na mesma transação do usuário (`OutboxEventPublisher`) e o `OutboxProcessor` envia ao RabbitMQ a cada 2 s; script `new-migration.sh` para criar migrations.
