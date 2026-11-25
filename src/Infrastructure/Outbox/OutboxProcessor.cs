@@ -38,8 +38,6 @@ public sealed class OutboxProcessor(IServiceScopeFactory scopeFactory, RabbitMqP
         {
             // A API está desligando: sair do loop é o esperado.
         }
-
-        throw new NotImplementedException();
     }
 
     private async Task PublishPendingAsync(CancellationToken cancellationToken)

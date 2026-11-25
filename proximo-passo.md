@@ -667,9 +667,15 @@ public interface IEventPublisher
 
 ### 9. A migration
 
+Crie a migration com o script (ele confere o nome, compila e só cria se o modelo mudou):
+
 ```bash
-dotnet ef migrations add AddOutbox --project src/Infrastructure/Infrastructure.csproj --startup-project src/Api/Api.csproj --context ApplicationDbContext
+./scripts/new-migration.sh AddOutbox
 ```
+
+São dois scripts, um para cada momento: o `new-migration.sh` **cria** o arquivo da migration, e o
+`migration.sh` **aplica** no banco. Se você rodar o `migration.sh` antes de criar a migration, ele
+avisa e para.
 
 Antes de aplicar, abra o arquivo gerado e confira se o `Up` tem exatamente isto:
 

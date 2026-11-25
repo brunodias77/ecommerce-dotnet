@@ -21,17 +21,27 @@ fi
 # Sem nenhuma migration, o dotnet ef diz "Done" e parece que deu certo, mas nada foi criado.
 if [ ! -d "$MIGRATIONS_DIR" ]; then
   echo "Erro: nenhuma migration encontrada em src/Infrastructure/Migrations."
-  echo "Crie a primeira com:"
-  echo "  dotnet ef migrations add InitialCreate --project src/Infrastructure --startup-project src/Api"
+  echo "Crie a primeira com: ./scripts/new-migration.sh InitialCreate"
   exit 1
 fi
 
-echo "Restaurando ferramentas locais..."
+echo "Restaurando ferramentas locais e compilando..."
 dotnet tool restore
+dotnet build "$STARTUP_PROJECT" -v q --nologo
+
+# Codigo com mudanca no banco que nenhuma migration cria: o EF recusaria com um erro enorme
+# (PendingModelChangesWarning). Melhor avisar antes, em portugues.
+echo "Conferindo se falta criar alguma migration..."
+if ! dotnet ef migrations has-pending-model-changes --no-build \
+       --project "$PROJECT" --startup-project "$STARTUP_PROJECT" --context ApplicationDbContext > /dev/null 2>&1; then
+  echo "Erro: o codigo tem mudancas no banco que nenhuma migration cria ainda."
+  echo "Crie a migration primeiro: ./scripts/new-migration.sh NomeDaMudanca"
+  exit 1
+fi
 
 echo "Aplicando migrations pendentes..."
 
-dotnet ef database update \
+dotnet ef database update --no-build \
   --project "$PROJECT" \
   --startup-project "$STARTUP_PROJECT" \
   --context ApplicationDbContext
