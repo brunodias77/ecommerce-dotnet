@@ -1,4 +1,4 @@
-### TASK-001 - UC-001 - RegisterUser
+# TASK-001 - UC-001 - RegisterUser
 
 **Superfície:** Frontend principal (E-commerce)
 
@@ -34,3 +34,16 @@
 **Aceite complementar:** rajada não cria contas nem mensagens de Outbox além da cota; IP e e-mail não aparecem em chave Redis, log ou tag de métrica; duas instâncias compartilham exatamente a mesma cota; indisponibilidade do provedor de e-mail não desfaz o cadastro nem impede a abertura do carrinho.
 
 ---
+
+## Fatias (passos)
+
+A feature é entregue aos poucos, um conceito por passo. Os passos 01 e 02 foram documentados depois de
+prontos (reconstruídos a partir do código); 03 e 04 guardam o tutorial original.
+
+| # | Passo | Conceito | Status |
+|---|-------|----------|--------|
+| 01 | [Base: produtos, cadastro e Clean Architecture](01-base/spec.md) | Base do projeto | ✅ |
+| 02 | [Evento `UserRegistered` publicado no RabbitMQ](02-rabbitmq/spec.md) | RabbitMQ | ✅ |
+| 03 | [Evento gravado na mesma transação](03-outbox/spec.md) | Outbox | ✅ |
+| 04 | [Consumer do Cart processa cada evento uma vez](04-inbox/spec.md) | Inbox | ✅ |
+| 05 | [Não perder mensagens: retry e dead letter](05-dead-letter/spec.md) | RabbitMQ (DLQ) | 🚧 |

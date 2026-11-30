@@ -34,16 +34,24 @@ Infra local: `docker/docker-compose.yaml` (Postgres, RabbitMQ, Redis).
 - PostgreSQL. O banco é criado **aos poucos com migrations do Entity Framework Core**, só com as tabelas que o passo atual precisa.
 - `db/schema.sql` é apenas **referência** do modelo completo (nomes, colunas, constraints). Não é executado. Ao criar uma entidade/migration, seguir o que está nele.
 
-## Regra principal: o arquivo `proximo-passo.md`
+## Regra principal: specs em `docs/` (Spec-Driven Development enxuto)
 
-- **Todo código que o usuário pedir deve ser escrito em `proximo-passo.md`**, não direto nos arquivos do projeto (a não ser que ele peça explicitamente). Ele vai ler, entender e digitar o código por conta própria para aprender.
-- Cada bloco de código deve vir com:
+- **Todo código que o usuário pedir deve ser escrito no `plan.md` do passo**, não direto nos arquivos do projeto (a não ser que ele peça explicitamente). Ele vai ler, entender e digitar o código por conta própria para aprender.
+- Estrutura:
+  - `docs/roadmap.md`: mapa da jornada, link para o passo atual e histórico (uma linha por passo concluído).
+  - `docs/decisions.md`: decisões que valem para tudo (D1, D2...). Decisão nova entra aqui com o próximo número.
+  - `docs/specs/<NNN-feature>/spec.md`: a feature inteira (ex.: `001-register-user`, a TASK-001) e a tabela de fatias/passos com status.
+  - `docs/specs/<NNN-feature>/<NN-passo>/spec.md`: **o quê e por quê**. Problema, requisitos no formato EARS ("QUANDO ..., ... DEVE ..."), critérios de aceite (checklist ligado aos requisitos) e "fora do escopo". Sem código de solução.
+  - `docs/specs/<NNN-feature>/<NN-passo>/plan.md`: **como**. Termos novos, código, comandos, como testar, "para pensar" e um checklist no fim.
+- Dois arquivos por passo, não mais. Passo pequeno = spec curta. Nada de cerimônia além disso.
+- Fluxo de um passo novo: escrever o `spec.md` primeiro (o usuário pode revisar e tentar resolver sozinho), depois o `plan.md`, atualizar o "Passo atual" do `roadmap.md` e a tabela de fatias da feature.
+- No `plan.md`, cada bloco de código deve vir com:
   - **Onde** colocar (caminho do arquivo).
   - **O que** o código faz, explicado em português simples.
   - **Por que** ele existe (qual problema resolve).
   - Comentários curtos dentro do próprio código nas linhas importantes.
   - Comandos necessários (`dotnet add package ...`, `docker run ...`) e **como testar** (ex.: `curl`, Swagger).
-- Ao começar um passo novo, substituir o conteúdo da seção "Passo atual" e mover um resumo de uma linha para "Histórico".
+- Ao concluir um passo: marcar ✅ na tabela de fatias da feature e mover um resumo de uma linha para o "Histórico" do `roadmap.md`.
 
 ## Como escrever o código
 
