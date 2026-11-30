@@ -2,6 +2,7 @@ using Application.Common;
 using Application.Repositories;
 using Application.Services;
 using Infrastructure.Identity;
+using Infrastructure.Inbox;
 using Infrastructure.Messaging;
 using Infrastructure.Outbox;
 using Infrastructure.Persistence;
@@ -69,6 +70,10 @@ public static class InfrastructureDependencyInjection
         services.AddScoped<IEventPublisher, OutboxEventPublisher>();
         // O "carteiro": roda em segundo plano e envia as mensagens pendentes para o RabbitMQ.
         services.AddHostedService<OutboxProcessor>();
+        // --- Inbox ---------------------------------------------------------------
+        // Scoped porque usa o ApplicationDbContext: precisa ser o mesmo do caso de uso, para a
+        // anotação entrar na mesma transação.
+        services.AddScoped<IInboxService, InboxService>();
         return services;
     }
 

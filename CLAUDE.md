@@ -16,6 +16,7 @@ Conceitos que o projeto deve ensinar (nesta ordem, aproximadamente):
 6. Circuit Breaker
 7. Redis (cache)
 8. Rate Limit
+9. idempotência
 
 ## Estrutura
 

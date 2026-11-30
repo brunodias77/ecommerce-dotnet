@@ -1,16 +1,17 @@
 using System.Text.Json;
 using Application.Events;
+using Application.UseCases;
+using Application.UseCases.Cart;
+using Domain.Common;
 using Infrastructure.Messaging;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 
 namespace Api.Consumers;
 
-// Faz o papel do módulo Cart: escuta "usuário cadastrado". Por enquanto só escreve no log;
-// abrir o carrinho de verdade vem quando o módulo Cart existir.
+// Faz o papel do módulo Cart: escuta "usuário cadastrado" e chama o caso de uso do Cart.
 // BackgroundService = uma tarefa que roda em segundo plano enquanto a API estiver de pé.
-public sealed class UserRegisteredConsumer(IConnection connection, ILogger<UserRegisteredConsumer> logger)
-    : BackgroundService
+public sealed class UserRegisteredConsumer(IConnection connection, IServiceScopeFactory scopeFactory, ILogger<UserRegisteredConsumer> logger) : BackgroundService
 {
     // A "caixa postal" do Cart. Cada módulo interessado no evento tem a sua fila.
     private const string QueueName = "cart.user-registered";
@@ -37,9 +38,22 @@ public sealed class UserRegisteredConsumer(IConnection connection, ILogger<UserR
             {
                 var message = JsonSerializer.Deserialize<UserRegisteredIntegrationEventV1>(delivery.Body.Span, JsonSerializerOptions.Web)!;
 
-                logger.LogInformation("Carrinho seria aberto para o usuário {UserId} (evento {EventId})", message.UserId, message.EventId);
+                // O consumer vive a aplicação inteira, mas o caso de uso (e o DbContext dele) é "um por
+                // requisição". Cada mensagem ganha um escopo novo, como se fosse uma requisição HTTP.
+                using var scope = scopeFactory.CreateScope();
+                var handleUserRegistered = scope.ServiceProvider
+                    .GetRequiredService<IUseCase<HandleUserRegisteredInput, Result<HandleUserRegisteredOutput>>>();
 
-                // ack = "recebi e processei, pode apagar da fila".
+                var result = await handleUserRegistered.ExecuteAsync(
+                    new HandleUserRegisteredInput(message.EventId, message.UserId), stoppingToken);
+
+                if (result.Value.AlreadyProcessed)
+                    logger.LogInformation("Mensagem repetida ignorada: evento {EventId} já foi processado", message.EventId);
+                else
+                    logger.LogInformation("Carrinho seria aberto para o usuário {UserId} (evento {EventId})", message.UserId, message.EventId);
+
+                // ack = "recebi e processei, pode apagar da fila". Repetida também leva ack:
+                // ela já foi processada antes, então pode sair da fila.
                 await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false);
             }
             catch (Exception exception)

@@ -1,4 +1,5 @@
 using Application.UseCases;
+using Application.UseCases.Cart;
 using Application.UseCases.Catalog;
 using Application.UseCases.Users;
 using Domain.Common;
@@ -15,6 +16,7 @@ public static class ApplicationDependencyInjection
         services.AddScoped<IUseCase<CreateProductInput, Result<CreateProductOutput>>, CreateProductUseCase>();
         services.AddScoped<IUseCase<GetProductByIdInput, Result<GetProductByIdOutput>>, GetProductByIdUseCase>();
         services.AddScoped<IUseCase<RegisterUserInput, Result<RegisterUserOutput>>, RegisterUserUseCase>();
+        services.AddScoped<IUseCase<HandleUserRegisteredInput, Result<HandleUserRegisteredOutput>>, HandleUserRegisteredUseCase>();
         return services;
     }
 }
