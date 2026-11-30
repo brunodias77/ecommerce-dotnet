@@ -1,7 +1,7 @@
 # Passo 05 — Não perder mensagens: tentar de novo e Dead Letter Queue
 
 **Feature:** [TASK-001 — RegisterUser](../spec.md) · **Conceito:** RabbitMQ (dead letter) ·
-**Como fazer:** [plan.md](plan.md)
+**Como fazer:** [plan.md](plan.md) · **Status:** ✅ concluído
 
 > Leia esta spec primeiro. Se quiser treinar, tente imaginar a solução (o que muda no consumer? o
 > que o RabbitMQ pode fazer sozinho?) antes de abrir o `plan.md`.
@@ -59,15 +59,15 @@ resultado que dá para testar.
 
 ## Critérios de aceite
 
-- [ ] **(R5)** Cadastro novo → `201` e uma linha `Carrinho seria aberto` no log.
-- [ ] **(R1)** Publicar `isso nao e json` → uma linha de erro no log, nenhuma nova tentativa, **1**
+- [x] **(R5)** Cadastro novo → `201` e uma linha `Carrinho seria aberto` no log.
+- [x] **(R1)** Publicar `isso nao e json` → uma linha de erro no log, nenhuma nova tentativa, **1**
   mensagem na dead letter.
-- [ ] **(R2)** Banco "cai" e volta na 3ª tentativa → log com as falhas numeradas (entrega 1, 2, 3 de 5)
+- [x] **(R2)** Banco "cai" e volta na 3ª tentativa → log com as falhas numeradas (entrega 1, 2, 3 de 5)
   e depois `Carrinho seria aberto`. Dead letter não recebe nada.
-- [ ] **(R3)** Banco não volta → **exatamente 5** entregas no log, depois a mensagem aparece na dead letter.
-- [ ] **(R5)** Reprocessar uma mensagem da dead letter duas vezes → a 1ª abre o carrinho, a 2ª vira
+- [x] **(R3)** Banco não volta → **exatamente 5** entregas no log, depois a mensagem aparece na dead letter.
+- [x] **(R5)** Reprocessar uma mensagem da dead letter duas vezes → a 1ª abre o carrinho, a 2ª vira
   `Mensagem repetida ignorada`.
-- [ ] **(R4)** Desligar a API com uma mensagem no meio do processamento → log `volta para a fila`, e a
+- [x] **(R4)** Desligar a API com uma mensagem no meio do processamento → log `volta para a fila`, e a
   mensagem continua na `cart.user-registered`.
 
 ## Fora do escopo

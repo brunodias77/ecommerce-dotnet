@@ -395,11 +395,11 @@ trabalho é feito duas vezes. Resolver isso (com `FOR UPDATE SKIP LOCKED`) abre 
 
 ## Checklist
 
-- [ ] Digitar o novo `src/Api/Consumers/UserRegisteredConsumer.cs` (seção 1).
-- [ ] `dotnet build` sem avisos.
-- [ ] Parar a API e apagar a fila antiga (seção 2).
-- [ ] Subir a API e conferir as duas filas no painel.
-- [ ] Testes 1 a 4 de "Como testar" (critérios de aceite R1, R2, R3, R5).
-- [ ] (Opcional) Testes 5 e 6 (reprocessar da dead letter, R4).
-- [ ] Devolver a tabela `shared.inbox_messages` se ela ainda estiver renomeada.
-- [ ] Marcar o passo como ✅ na [spec da feature](../spec.md) e adicionar uma linha no [roadmap](../../../roadmap.md#histórico).
+- [x] Digitar o novo `src/Api/Consumers/UserRegisteredConsumer.cs` (seção 1).
+- [x] `dotnet build` sem avisos.
+- [x] Parar a API e apagar a fila antiga (seção 2).
+- [x] Subir a API e conferir as duas filas no painel.
+- [x] Testes 1 a 4 de "Como testar" (critérios de aceite R1, R2, R3, R5).
+- [x] (Opcional) Testes 5 e 6 (reprocessar da dead letter, R4).
+- [x] Devolver a tabela `shared.inbox_messages` se ela ainda estiver renomeada.
+- [x] Marcar o passo como ✅ na [spec da feature](../spec.md) e adicionar uma linha no [roadmap](../../../roadmap.md#histórico).

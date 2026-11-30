@@ -46,4 +46,5 @@ prontos (reconstruídos a partir do código); 03 e 04 guardam o tutorial origina
 | 02 | [Evento `UserRegistered` publicado no RabbitMQ](02-rabbitmq/spec.md) | RabbitMQ | ✅ |
 | 03 | [Evento gravado na mesma transação](03-outbox/spec.md) | Outbox | ✅ |
 | 04 | [Consumer do Cart processa cada evento uma vez](04-inbox/spec.md) | Inbox | ✅ |
-| 05 | [Não perder mensagens: retry e dead letter](05-dead-letter/spec.md) | RabbitMQ (DLQ) | 🚧 |
+| 05 | [Não perder mensagens: retry e dead letter](05-dead-letter/spec.md) | RabbitMQ (DLQ) | ✅ |
+| 06 | [Dois workers do Outbox sem envio em dobro](06-outbox-concurrency/spec.md) | Concorrência | 🚧 |
