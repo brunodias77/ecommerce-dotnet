@@ -47,4 +47,5 @@ prontos (reconstruídos a partir do código); 03 e 04 guardam o tutorial origina
 | 03 | [Evento gravado na mesma transação](03-outbox/spec.md) | Outbox | ✅ |
 | 04 | [Consumer do Cart processa cada evento uma vez](04-inbox/spec.md) | Inbox | ✅ |
 | 05 | [Não perder mensagens: retry e dead letter](05-dead-letter/spec.md) | RabbitMQ (DLQ) | ✅ |
-| 06 | [Dois workers do Outbox sem envio em dobro](06-outbox-concurrency/spec.md) | Concorrência | 🚧 |
+| 06 | [Dois workers do Outbox sem envio em dobro](06-outbox-concurrency/spec.md) | Concorrência | ✅ |
+| 07 | [Esvaziar a caixa de saída mais rápido](07-outbox-parallelism/spec.md) | Paralelismo | 🚧 |

@@ -31,8 +31,8 @@ Cada item abaixo vai virar um ou mais passos. Uma explicação rápida de cada u
 
 ## Passo atual
 
-**06 — Concorrência: dois carteiros, nenhuma carta em dobro** (TASK-001, fatia 6)
-→ [spec](specs/001-register-user/06-outbox-concurrency/spec.md) · [plan](specs/001-register-user/06-outbox-concurrency/plan.md)
+**07 — Paralelismo: esvaziar a caixa de saída mais rápido** (TASK-001, fatia 7)
+→ [spec](specs/001-register-user/07-outbox-parallelism/spec.md) · [plan](specs/001-register-user/07-outbox-parallelism/plan.md)
 
 ---
 
@@ -46,3 +46,4 @@ _(resumo de uma linha de cada passo concluído)_
 - Outbox (TASK-001 fatia 3): o evento vai para `shared.outbox_messages` na mesma transação do usuário (`OutboxEventPublisher`) e o `OutboxProcessor` envia ao RabbitMQ a cada 2 s; script `new-migration.sh` para criar migrations. → [spec](specs/001-register-user/03-outbox/spec.md) · [plan](specs/001-register-user/03-outbox/plan.md)
 - Inbox (TASK-001, fatia 4): `shared.inbox_messages` com chave (`consumer_module`, `message_id`) e `INSERT ... ON CONFLICT DO NOTHING` no `InboxService`; o `HandleUserRegisteredUseCase` anota e faz o efeito na mesma transação, e mensagem repetida vira "ignorada". → [spec](specs/001-register-user/04-inbox/spec.md) · [plan](specs/001-register-user/04-inbox/plan.md)
 - Dead letter (TASK-001, fatia 5): fila `cart.user-registered` do tipo quorum com `x-delivery-limit` e dead letter `cart.user-registered.dead-letter`; mensagem com defeito vai direto, falha passageira volta para a fila (até 5 entregas) e desligar a API no meio não perde a mensagem. → [spec](specs/001-register-user/05-dead-letter/spec.md) · [plan](specs/001-register-user/05-dead-letter/plan.md)
+- Concorrência da Outbox (TASK-001, fatia 6) usa `FOR UPDATE SKIP LOCKED` para dividir os lotes. Duas instâncias publicaram 200 eventos sem repetição, e o worker ativo retomou as mensagens travadas após a queda do outro. → [spec](specs/001-register-user/06-outbox-concurrency/spec.md) · [plan](specs/001-register-user/06-outbox-concurrency/plan.md)

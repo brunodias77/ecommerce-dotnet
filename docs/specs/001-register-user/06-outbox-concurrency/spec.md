@@ -1,7 +1,7 @@
 # Passo 06 — Concorrência: dois carteiros, nenhuma carta em dobro
 
 **Feature:** [TASK-001 — RegisterUser](../spec.md) · **Conceito:** Concorrência ·
-**Como fazer:** [plan.md](plan.md) · **Status:** 🚧 em andamento
+**Como fazer:** [plan.md](plan.md) · **Status:** ✅ concluído
 
 > Leia esta spec primeiro. Para treinar, antes de pedir o plano, tente responder: **como um worker
 > pode "reservar" uma linha do banco para que outro worker não pegue a mesma?** E se o worker morrer
@@ -60,19 +60,19 @@ nada. Os dois entregam tudo, e cada casa recebe cada carta duas vezes.
 
 ## Critérios de aceite
 
-- [ ] **(R1, R2)** Com **duas** instâncias da API e **200** eventos `PENDING` criados de uma vez:
+- [x] **(R1, R2)** Com **duas** instâncias da API e **200** eventos `PENDING` criados de uma vez:
   - as duas instâncias trabalham (as duas escrevem `Outbox: evento ... enviado` no log);
   - somando os logs, são **exatamente 200** envios, um por evento;
   - o consumer escreve **nenhum** `Mensagem repetida ignorada`;
   - no fim, as 200 linhas estão `PUBLISHED`.
-- [ ] **(antes)** O mesmo teste **antes** do passo mostra o problema: mais de 200 envios e várias
+- [x] **(antes)** O mesmo teste **antes** do passo mostra o problema: mais de 200 envios e várias
   `Mensagem repetida ignorada`.
-- [ ] **(R3)** Derrubar uma instância no meio do envio → as mensagens que ela tinha pegado acabam
+- [x] **(R3)** Derrubar uma instância no meio do envio → as mensagens que ela tinha pegado acabam
   `PUBLISHED`, enviadas pela outra instância.
-- [ ] **(R4)** Com uma instância, os eventos saem em ordem de `occurred_on`.
-- [ ] **(R5)** RabbitMQ parado → linhas continuam `PENDING` com `attempt_count` subindo; ao religar,
+- [x] **(R4)** Com uma instância, os eventos saem em ordem de `occurred_on`.
+- [x] **(R5)** RabbitMQ parado → linhas continuam `PENDING` com `attempt_count` subindo; ao religar,
   são enviadas.
-- [ ] Cadastro, Inbox e dead letter continuam funcionando como antes.
+- [x] Cadastro, Inbox e dead letter continuam funcionando como antes.
 
 ## Fora do escopo
 

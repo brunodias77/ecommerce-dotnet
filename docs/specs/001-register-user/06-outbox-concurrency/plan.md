@@ -278,11 +278,11 @@ não pode ser usado por duas threads)?
 
 ## Checklist
 
-- [ ] Teste 1 (antes do passo): ver as mensagens saindo em dobro com duas instâncias.
-- [ ] Substituir o `PublishPendingAsync` no `OutboxProcessor.cs` (seção 1).
-- [ ] `dotnet build` sem avisos.
-- [ ] Teste 2: 200 eventos, duas instâncias, 200 envios e nenhuma repetida (R1, R2).
-- [ ] Teste 3: worker que morre com linhas travadas (R3).
-- [ ] Teste 4: RabbitMQ fora do ar (R5).
-- [ ] Teste 5: cadastro continua funcionando.
-- [ ] Marcar o passo como ✅ na [spec da feature](../spec.md) e adicionar uma linha no [roadmap](../../../roadmap.md#histórico).
+- [x] Teste 1 (antes do passo): ver as mensagens saindo em dobro com duas instâncias.
+- [x] Substituir o `PublishPendingAsync` no `OutboxProcessor.cs` (seção 1).
+- [x] `dotnet build` sem avisos.
+- [x] Teste 2: 200 eventos, duas instâncias, 200 envios e nenhuma repetida (R1, R2).
+- [x] Teste 3: worker que morre com linhas travadas (R3).
+- [x] Teste 4: RabbitMQ fora do ar (R5).
+- [x] Teste 5: cadastro continua funcionando.
+- [x] Marcar o passo como ✅ na [spec da feature](../spec.md) e adicionar uma linha no [roadmap](../../../roadmap.md#histórico).
