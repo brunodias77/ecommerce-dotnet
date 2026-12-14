@@ -55,7 +55,7 @@ do cliente. No fim, **uma pessoa só** passa os papeizinhos para o livro.
 
 | Arquivo | Camada | O que é |
 |---------|--------|---------|
-| `src/Infrastructure/Outbox/OutboxProcessor.cs` | Infrastructure | ✏️ Parte 1: o laço do R1. Parte 2: envio em paralelo |
+| [src/Infrastructure/Outbox/OutboxProcessor.cs](../../../../src/Infrastructure/Outbox/OutboxProcessor.cs) | Infrastructure | ✏️ Parte 1: o laço do R1. Parte 2: envio em paralelo |
 
 Nenhum pacote, nenhuma migration.
 
@@ -66,7 +66,7 @@ separado no RabbitMQ (já apagados). Compila sem avisos e os resultados são os 
 
 ## 0. Medir a versão de hoje
 
-Antes de digitar qualquer coisa. Suba a API (`./scripts/start-api.sh`) e, num segundo terminal, crie
+Antes de digitar qualquer coisa. Suba a API ([`./scripts/start-api.sh`](../../../../scripts/start-api.sh)) e, num segundo terminal, crie
 **1.000 eventos `PENDING`** de uma vez (o mesmo `insert` do passo 06, com `1000`):
 
 ```bash
@@ -87,9 +87,12 @@ máquinas são diferentes, o que importa é a comparação entre as três versõ
 
 ## 1. Parte 1 (R1): não dormir com trabalho na mesa
 
-**Onde:** `src/Infrastructure/Outbox/OutboxProcessor.cs`. São quatro mudanças pequenas.
+**Onde:** [src/Infrastructure/Outbox/OutboxProcessor.cs](../../../../src/Infrastructure/Outbox/OutboxProcessor.cs). São quatro mudanças pequenas.
 
-**1.1.** No `ExecuteAsync`, troque a linha `await PublishPendingAsync(stoppingToken);` por:
+> Os links com número de linha abaixo apontam para o arquivo **como ele está antes** da parte 1.
+> Faça as mudanças de baixo para cima (1.4, 1.3, 1.2, 1.1) e as linhas continuam batendo.
+
+**1.1.** No `ExecuteAsync`, troque a linha `await PublishPendingAsync(stoppingToken);` ([linha 27](../../../../src/Infrastructure/Outbox/OutboxProcessor.cs#L27)) por:
 
 ```csharp
                     // R1: enquanto o lote vier cheio e sem falha, ainda tem trabalho na mesa:
@@ -99,14 +102,14 @@ máquinas são diferentes, o que importa é a comparação entre as três versõ
                     }
 ```
 
-**1.2.** O método passa a responder "tem mais trabalho?". Troque a assinatura:
+**1.2.** O método passa a responder "tem mais trabalho?". Troque a assinatura ([linha 43](../../../../src/Infrastructure/Outbox/OutboxProcessor.cs#L43)):
 
 ```csharp
     private async Task<bool> PublishPendingAsync(CancellationToken cancellationToken)
 ```
 
-**1.3.** Logo antes do `foreach`, crie a variável que lembra se alguma mensagem falhou, e marque
-`false` no `catch`, antes do `break`:
+**1.3.** Logo antes do `foreach` ([linha 67](../../../../src/Infrastructure/Outbox/OutboxProcessor.cs#L67)), crie a variável que lembra se alguma mensagem falhou, e marque
+`false` no `catch`, antes do `break` ([linha 79](../../../../src/Infrastructure/Outbox/OutboxProcessor.cs#L79)):
 
 ```csharp
         var allSent = true;
@@ -119,7 +122,7 @@ máquinas são diferentes, o que importa é a comparação entre as três versõ
                 break; // o RabbitMQ provavelmente está fora: nem tenta as próximas, espera a próxima rodada
 ```
 
-**1.4.** No fim do método, depois do `CommitAsync`:
+**1.4.** No fim do método, depois do `CommitAsync` ([linha 85](../../../../src/Infrastructure/Outbox/OutboxProcessor.cs#L85)):
 
 ```csharp
         return messages.Count == BatchSize && allSent;
@@ -143,7 +146,7 @@ Compile, suba a API e meça de novo (seção 0). No meu teste: **26,8 s a 28,6 s
 
 ## 2. Parte 2 (R2): várias mensagens ao mesmo tempo
 
-**Onde:** `src/Infrastructure/Outbox/OutboxProcessor.cs` (substitui tudo; já inclui a parte 1).
+**Onde:** [src/Infrastructure/Outbox/OutboxProcessor.cs](../../../../src/Infrastructure/Outbox/OutboxProcessor.cs) (substitui o arquivo inteiro; já inclui a parte 1).
 
 ```csharp
 using Infrastructure.Messaging;
@@ -281,7 +284,7 @@ O que mudou na parte 2, bloco por bloco:
 - **Dentro do `Parallel.ForAsync`, ninguém toca no `DbContext`** (R4). O `publisher` pode ser usado
   por várias tarefas ao mesmo tempo, porque cada `PublishAsync` abre o **seu próprio canal**
   (lembra do comentário "um canal não deve ser usado por duas threads ao mesmo tempo", lá no
-  `RabbitMqPublisher`?). O `logger` também aguenta.
+  [`RabbitMqPublisher`](../../../../src/Infrastructure/Messaging/RabbitMqPublisher.cs)?). O `logger` também aguenta.
 - **O `for` do bloco 4 roda numa tarefa só**, depois que **todas** as tarefas terminaram. É ele que
   chama `MarkPublished`/`MarkAttemptFailed` nas entidades, e o `SaveChangesAsync` grava.
 - **Sem `break` no erro** (R3). Uma falha não para as outras: as que deram certo viram `PUBLISHED`.

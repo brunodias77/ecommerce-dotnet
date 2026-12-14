@@ -36,7 +36,9 @@ Infra local: `docker/docker-compose.yaml` (Postgres, RabbitMQ, Redis).
 
 ## Regra principal: specs em `docs/` (Spec-Driven Development enxuto)
 
-- **Todo código que o usuário pedir deve ser escrito no `plan.md` do passo**, não direto nos arquivos do projeto (a não ser que ele peça explicitamente). Ele vai ler, entender e digitar o código por conta própria para aprender.
+- **Não mexer em nada no código do projeto** (`src/`, `.csproj`, migrations, `docker/`, `scripts/` etc.) a não ser que o usuário mande explicitamente. Ler o código para entender é permitido; escrever, só em `docs/`.
+- **Todo código que o usuário pedir deve ser escrito no `plan.md` do passo**, não direto nos arquivos do projeto. Ele vai ler, entender e digitar o código por conta própria para aprender.
+- **Cada passo fica numa pasta com o nome da ação** (ex.: `07-outbox-parallelism`), com os dois arquivos de spec dentro.
 - Estrutura:
   - `docs/roadmap.md`: mapa da jornada, link para o passo atual e histórico (uma linha por passo concluído).
   - `docs/decisions.md`: decisões que valem para tudo (D1, D2...). Decisão nova entra aqui com o próximo número.
@@ -46,7 +48,10 @@ Infra local: `docker/docker-compose.yaml` (Postgres, RabbitMQ, Redis).
 - Dois arquivos por passo, não mais. Passo pequeno = spec curta. Nada de cerimônia além disso.
 - Fluxo de um passo novo: escrever o `spec.md` primeiro (o usuário pode revisar e tentar resolver sozinho), depois o `plan.md`, atualizar o "Passo atual" do `roadmap.md` e a tabela de fatias da feature.
 - No `plan.md`, cada bloco de código deve vir com:
-  - **Onde** colocar (caminho do arquivo).
+  - **Onde** colocar, sempre como **link markdown clicável** para o arquivo, com caminho relativo ao `plan.md` (a raiz do repo fica em `../../../../`). Ex.: `**Onde:** [src/Infrastructure/Outbox/OutboxProcessor.cs](../../../../src/Infrastructure/Outbox/OutboxProcessor.cs)`. Se o arquivo ainda não existe, o link aponta para onde ele vai ser criado, marcado como **(arquivo novo)**.
+  - Em mudanças pontuais num arquivo que já existe, um **link com âncora de linha** para cada ponto de edição (ex.: `[linha 27](../../../../src/.../Arquivo.cs#L27)`), com o aviso de que as linhas são do arquivo **antes** das mudanças e que elas devem ser feitas **de baixo para cima**.
+  - A tabela "Arquivos deste passo" também usa links, assim como scripts e classes citados no texto.
+  - Modelo de referência: `docs/specs/001-register-user/07-outbox-parallelism/plan.md`.
   - **O que** o código faz, explicado em português simples.
   - **Por que** ele existe (qual problema resolve).
   - Comentários curtos dentro do próprio código nas linhas importantes.
