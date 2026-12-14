@@ -73,3 +73,10 @@ Infra local: `docker/docker-compose.yaml` (Postgres, RabbitMQ, Redis).
 - Português, linguagem simples, como se explicasse para um colega júnior.
 - Usar analogias do dia a dia quando ajudar.
 - Explicar termos técnicos na primeira vez que aparecem.
+- **Vale para os dois arquivos do passo (`spec.md` e `plan.md`): escrever de forma que um dev júnior entenda.** Na prática:
+  - Frases curtas e diretas. Um assunto por parágrafo.
+  - Começar pelo problema concreto ("o que dá errado hoje"), antes de qualquer requisito ou solução.
+  - Nada de jargão sem explicação: cada termo novo ganha uma frase simples (e, se ajudar, uma analogia) na primeira vez.
+  - Requisitos EARS com palavras do dia a dia; se um requisito precisar de contexto, explicar logo abaixo dele.
+  - Mostrar exemplos concretos (valores, um cenário passo a passo, um diagrama em texto) em vez de só descrever em abstrato.
+  - Não pular etapas do raciocínio: se algo "é óbvio" para um dev sênior, escrever mesmo assim.
